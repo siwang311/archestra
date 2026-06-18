@@ -40,7 +40,10 @@ class EmbeddingService {
       return;
     }
 
-    await KbDocumentModel.update(documentId, { embeddingStatus: "processing" });
+    await KbDocumentModel.update(documentId, {
+      embeddingStatus: "processing",
+      metadata: clearEmbeddingError(document.metadata),
+    });
 
     try {
       const chunks = await KbChunkModel.findByDocument(documentId);
@@ -49,6 +52,7 @@ class EmbeddingService {
         await KbDocumentModel.update(documentId, {
           embeddingStatus: "completed",
           chunkCount: 0,
+          metadata: clearEmbeddingError(document.metadata),
         });
         return;
       }
@@ -82,6 +86,7 @@ class EmbeddingService {
       await KbDocumentModel.update(documentId, {
         embeddingStatus: "completed",
         chunkCount: chunks.length,
+        metadata: clearEmbeddingError(document.metadata),
       });
 
       logger.info(
@@ -89,13 +94,15 @@ class EmbeddingService {
         "[Embedder] Document embeddings completed",
       );
     } catch (error) {
+      const errorMessage = getEmbeddingErrorMessage(error);
       await KbDocumentModel.update(documentId, {
         embeddingStatus: "failed",
+        metadata: setEmbeddingError(document.metadata, errorMessage),
       });
       logger.error(
         {
           documentId,
-          error: error instanceof Error ? error.message : String(error),
+          error: errorMessage,
         },
         "[Embedder] Failed to embed document",
       );
@@ -151,6 +158,7 @@ class EmbeddingService {
 
       await KbDocumentModel.update(documentId, {
         embeddingStatus: "processing",
+        metadata: clearEmbeddingError(document.metadata),
       });
 
       const chunks = await KbChunkModel.findByDocument(documentId);
@@ -159,6 +167,7 @@ class EmbeddingService {
         await KbDocumentModel.update(documentId, {
           embeddingStatus: "completed",
           chunkCount: 0,
+          metadata: clearEmbeddingError(document.metadata),
         });
         continue;
       }
@@ -195,6 +204,7 @@ class EmbeddingService {
     const ctx = orgConfig.config;
     const embeddingResults = new Map<string, number[]>();
     const failedChunkIds = new Set<string>();
+    const failedChunkErrors = new Map<string, string>();
 
     for (let i = 0; i < allChunks.length; i += EMBEDDING_BATCH_SIZE) {
       const batch = allChunks.slice(i, i + EMBEDDING_BATCH_SIZE);
@@ -212,17 +222,19 @@ class EmbeddingService {
           embeddingResults.set(batch[j].chunkId, response.data[j].embedding);
         }
       } catch (error) {
+        const errorMessage = getEmbeddingErrorMessage(error);
         logger.error(
           {
             runId: connectorRunId,
             batchStart: i,
             batchSize: batch.length,
-            error: error instanceof Error ? error.message : String(error),
+            error: errorMessage,
           },
           "[Embedder] Batch embedding API call failed",
         );
         for (const chunk of batch) {
           failedChunkIds.add(chunk.chunkId);
+          failedChunkErrors.set(chunk.chunkId, errorMessage);
         }
       }
     }
@@ -236,19 +248,25 @@ class EmbeddingService {
     }
 
     for (const { documentId, chunkIds, chunkCount } of docChunkMap) {
+      const document = documentsById.get(documentId);
       const anyFailed = chunkIds.some((id) => failedChunkIds.has(id));
       if (anyFailed) {
+        const errorMessage =
+          chunkIds.map((id) => failedChunkErrors.get(id)).find(Boolean) ??
+          "Embedding failed";
         await KbDocumentModel.update(documentId, {
           embeddingStatus: "failed",
+          metadata: setEmbeddingError(document?.metadata, errorMessage),
         });
         logger.error(
-          { documentId, runId: connectorRunId },
+          { documentId, runId: connectorRunId, error: errorMessage },
           "[Embedder] Failed to embed document (batch failure)",
         );
       } else {
         await KbDocumentModel.update(documentId, {
           embeddingStatus: "completed",
           chunkCount,
+          metadata: clearEmbeddingError(document?.metadata),
         });
         logger.info(
           { documentId, runId: connectorRunId, chunkCount },
@@ -314,6 +332,28 @@ class EmbeddingService {
     // Unreachable, but satisfies TypeScript
     throw new Error("Retry loop exited unexpectedly");
   }
+}
+
+function getEmbeddingErrorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function setEmbeddingError(
+  metadata: Record<string, unknown> | null | undefined,
+  errorMessage: string,
+): Record<string, unknown> {
+  return {
+    ...(metadata ?? {}),
+    embeddingError: errorMessage,
+  };
+}
+
+function clearEmbeddingError(
+  metadata: Record<string, unknown> | null | undefined,
+): Record<string, unknown> {
+  const next = { ...(metadata ?? {}) };
+  delete next.embeddingError;
+  return next;
 }
 
 export const embeddingService = new EmbeddingService();

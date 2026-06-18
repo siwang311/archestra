@@ -1346,6 +1346,7 @@ const knowledgeBaseRoutes: FastifyPluginAsyncZod = async (fastify) => {
     processingStatus: UploadedFileProcessingStatusSchema,
     processingError: z.string().nullable(),
     embeddingStatus: EmbeddingStatusSchema,
+    embeddingError: z.string().nullable(),
   });
 
   const KnowledgeFileSchema = UploadedFileSchema.extend({
@@ -1773,6 +1774,7 @@ async function enrichKnowledgeFiles(params: {
     processingStatus: file.processingStatus,
     processingError: file.processingError ?? null,
     embeddingStatus: docByFileId.get(file.id)?.embeddingStatus ?? "pending",
+    embeddingError: getEmbeddingError(docByFileId.get(file.id)),
     assignedAgents: (agentIdsByConnector.get(file.connectorId) ?? []).flatMap(
       (id) => {
         const agent = agentById.get(id);
@@ -1788,6 +1790,15 @@ async function enrichKnowledgeFiles(params: {
       },
     ),
   }));
+}
+
+type KnowledgeFileDocument = Awaited<
+  ReturnType<typeof KbDocumentModel.findByConnectorSourcePairs>
+>[number];
+
+function getEmbeddingError(doc: KnowledgeFileDocument | undefined) {
+  const value = doc?.metadata?.embeddingError;
+  return typeof value === "string" && value.length > 0 ? value : null;
 }
 
 /**

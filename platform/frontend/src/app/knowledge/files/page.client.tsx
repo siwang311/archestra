@@ -21,6 +21,7 @@ import {
   Users,
   X,
 } from "lucide-react";
+import type { ComponentProps } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { ErrorBoundary } from "@/app/_parts/error-boundary";
@@ -40,6 +41,11 @@ import { Button } from "@/components/ui/button";
 import { DataTable } from "@/components/ui/data-table";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { TruncatedTooltip } from "@/components/ui/truncated-tooltip";
 import { DEFAULT_TABLE_LIMIT } from "@/consts";
 import {
@@ -575,8 +581,11 @@ function FileStatusBadge({ file }: { file: KnowledgeFile }) {
         : file.processingStatus === "failed"
           ? "Failed"
           : "Queued";
+    const errorMessage =
+      file.processingStatus === "failed" ? file.processingError : null;
     return (
-      <Badge
+      <StatusBadgeWithOptionalTooltip
+        tooltip={errorMessage}
         variant={
           file.processingStatus === "failed" ? "destructive" : "secondary"
         }
@@ -586,20 +595,56 @@ function FileStatusBadge({ file }: { file: KnowledgeFile }) {
           <Loader2 className="h-3 w-3 animate-spin" />
         )}
         {label}
-      </Badge>
+      </StatusBadgeWithOptionalTooltip>
     );
   }
 
   return (
-    <Badge
+    <StatusBadgeWithOptionalTooltip
+      tooltip={file.embeddingStatus === "failed" ? file.embeddingError : null}
       variant={file.embeddingStatus === "failed" ? "destructive" : "secondary"}
       className="text-xs"
     >
       {file.embeddingStatus === "processing" && (
         <Loader2 className="h-3 w-3 animate-spin" />
       )}
-      {file.embeddingStatus === "completed" ? "Indexed" : file.embeddingStatus}
+      {getEmbeddingStatusLabel(file.embeddingStatus)}
+    </StatusBadgeWithOptionalTooltip>
+  );
+}
+
+function getEmbeddingStatusLabel(status: KnowledgeFile["embeddingStatus"]) {
+  if (status === "completed") return "Indexed";
+  if (status === "failed") return "Failed";
+  if (status === "processing") return "Indexing";
+  return "Queued";
+}
+
+function StatusBadgeWithOptionalTooltip({
+  children,
+  className,
+  tooltip,
+  variant,
+}: ComponentProps<typeof Badge> & { tooltip?: string | null }) {
+  const badge = (
+    <Badge variant={variant} className={className}>
+      {children}
     </Badge>
+  );
+
+  if (!tooltip) {
+    return badge;
+  }
+
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span className="inline-flex">{badge}</span>
+      </TooltipTrigger>
+      <TooltipContent className="max-w-xs whitespace-pre-wrap break-words">
+        {tooltip}
+      </TooltipContent>
+    </Tooltip>
   );
 }
 

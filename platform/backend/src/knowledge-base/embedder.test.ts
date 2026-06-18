@@ -145,6 +145,7 @@ describe("EmbeddingService", () => {
 
     const updated = await KbDocumentModel.findById(doc.id);
     expect(updated?.embeddingStatus).toBe("failed");
+    expect(updated?.metadata?.embeddingError).toBe("API rate limited");
   });
 
   test("no chunks marks document as completed with chunkCount 0", async ({
